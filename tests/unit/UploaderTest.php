@@ -4,6 +4,7 @@
 	namespace LiftKit\Tests\Unit\Uploader;
 
 	use LiftKit\Tests\Stub\Uploader\Uploader;
+	use LiftKit\Uploader\Exception\Upload as UploadException;
 	use PHPUnit_Framework_TestCase;
 
 
@@ -55,6 +56,126 @@
 				}
 				$this->assertTrue(is_file($expectedFile));
 			}
+		}
+
+
+		/**
+		 * @param string $name
+		 *
+		 * @return array
+		 */
+		protected function fileNamed ($name)
+		{
+			return [
+				'error' => 0,
+				'tmp_name' => $this->file1,
+				'name' => $name,
+				'size' => filesize($this->file1),
+				'type' => 'application/octet-stream',
+			];
+		}
+
+
+		/**
+		 * @param string $name
+		 *
+		 * @dataProvider disallowedNameProvider
+		 */
+		public function testDisallowedExtensionRejectedByDefault ($name)
+		{
+			$this->uploader = new Uploader($this->fileNamed($name));
+
+			try {
+				$this->uploader->execute($this->destPath);
+				$this->fail('Expected upload of ' . $name . ' to be rejected.');
+			} catch (UploadException $e) {
+				$this->assertEquals(Uploader::ERROR_EXTENSION, $e->getCode());
+			}
+
+			$this->assertFalse(is_file($this->destPath . $name));
+		}
+
+
+		public function disallowedNameProvider ()
+		{
+			return [
+				['shell.php'],
+				['shell.PHP'],
+				['shell.phtml'],
+				['image.jpg.php'],
+				['shell.php.'],
+				['shell.php '],
+				['page.html'],
+				['image.svg'],
+				['.htaccess'],
+				['noextension'],
+			];
+		}
+
+
+		public function testAllowedExtensionIsCaseInsensitive ()
+		{
+			$this->uploader = new Uploader($this->fileNamed('PHOTO.JPG'));
+			$this->uploader->execute($this->destPath);
+
+			$this->assertTrue(is_file($this->destPath . 'PHOTO.JPG'));
+		}
+
+
+		public function testAllowExtensionAddsToDefaults ()
+		{
+			$this->uploader = new Uploader($this->fileNamed('data.json'));
+			$this->uploader->allowExtension('.JSON');
+			$this->uploader->execute($this->destPath);
+
+			$this->assertTrue(is_file($this->destPath . 'data.json'));
+			$this->assertContains('jpg', $this->uploader->getAllowedExtensions());
+		}
+
+
+		public function testSetAllowedExtensionsReplacesDefaults ()
+		{
+			$this->uploader = new Uploader($this->fileNamed('photo.jpg'));
+			$this->uploader->setAllowedExtensions(['pdf']);
+
+			try {
+				$this->uploader->execute($this->destPath);
+				$this->fail('Expected upload to be rejected.');
+			} catch (UploadException $e) {
+				$this->assertEquals(Uploader::ERROR_EXTENSION, $e->getCode());
+			}
+		}
+
+
+		public function testRestrictionCanBeDisabled ()
+		{
+			$this->uploader = new Uploader($this->fileNamed('anything.xyz'));
+			$this->uploader->restrictExtensions(false);
+			$this->uploader->execute($this->destPath);
+
+			$this->assertTrue(is_file($this->destPath . 'anything.xyz'));
+		}
+
+
+		public function testDestinationNameMustBeAllowed ()
+		{
+			$this->uploader = new Uploader($this->fileNamed('photo.jpg'));
+
+			try {
+				$this->uploader->execute($this->destPath, 'shell.php');
+				$this->fail('Expected upload to be rejected.');
+			} catch (UploadException $e) {
+				$this->assertEquals(Uploader::ERROR_EXTENSION, $e->getCode());
+			}
+		}
+
+
+		public function testClearRestoresDefaults ()
+		{
+			$this->uploader = new Uploader($this->fileNamed('photo.jpg'));
+			$this->uploader->setAllowedExtensions(['xyz'])->restrictExtensions(false)->clear();
+
+			$this->assertEquals(Uploader::getDefaultExtensions(), $this->uploader->getAllowedExtensions());
 		}
 
 

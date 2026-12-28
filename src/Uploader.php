@@ -22,6 +22,27 @@
 		const ERROR_TYPE     = 6;
 		const ERROR_NO_FILE  = 7;
 		const ERROR_INVALID  = 8;
+		const ERROR_EXTENSION = 9;
+
+		/**
+		 * Extensions allowed by default. Deliberately excludes anything a web server or
+		 * browser may execute or render as active content (php, phtml, phar, html, svg, js,
+		 * htaccess, macro-enabled office files, etc).
+		 *
+		 * @var array
+		 */
+		protected static $defaultExtensions = array(
+			// Images
+			'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'ico', 'heic', 'heif', 'avif',
+			// Documents
+			'pdf', 'txt', 'rtf', 'csv', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+			// Audio
+			'mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac',
+			// Video
+			'mp4', 'm4v', 'mov', 'avi', 'wmv', 'webm', 'mkv', 'mpg', 'mpeg',
+			// Archives
+			'zip', 'gz', 'tar',
+		);
 
 		protected $upload;
 		protected $types;
@@ -30,6 +51,8 @@
 		protected $multi;
 		protected $allowEmpty;
 		protected $overwrite;
+		protected $extensions;
+		protected $restrictExtensions;
 
 
 		public function __construct ($file = false)
@@ -48,8 +71,19 @@
 			$this->allowEmpty  = false;
 			$this->overwrite   = false;
 			$this->last        = false;
+			$this->extensions  = self::$defaultExtensions;
+			$this->restrictExtensions = true;
 
 			return $this;
+		}
+
+
+		/**
+		 * @return array
+		 */
+		public static function getDefaultExtensions ()
+		{
+			return self::$defaultExtensions;
 		}
 
 
@@ -88,6 +122,69 @@
 					array_push($this->types, $type);
 				}
 			}
+
+			return $this;
+		}
+
+
+		/**
+		 * Adds extensions to the allow list (in addition to the defaults).
+		 * Accepts strings and/or arrays. Case-insensitive, leading dot optional.
+		 * Pass an empty string to allow files with no extension.
+		 *
+		 * @return $this
+		 */
+		public function allowExtension ($extension)
+		{
+			foreach (func_get_args() as $extension) {
+				foreach ((array) $extension as $item) {
+					$item = $this->normalizeExtension($item);
+
+					if (!in_array($item, $this->extensions, true)) {
+						$this->extensions[] = $item;
+					}
+				}
+			}
+
+			return $this;
+		}
+
+
+		/**
+		 * Replaces the allow list entirely (defaults are discarded).
+		 *
+		 * @param array $extensions
+		 *
+		 * @return $this
+		 */
+		public function setAllowedExtensions (array $extensions)
+		{
+			$this->extensions = array();
+
+			return $this->allowExtension($extensions);
+		}
+
+
+		/**
+		 * @return array
+		 */
+		public function getAllowedExtensions ()
+		{
+			return $this->extensions;
+		}
+
+
+		/**
+		 * Turns the extension allow list on or off. On by default.
+		 * Disabling it allows ANY file type to be uploaded, including executable scripts.
+		 *
+		 * @param bool $bool
+		 *
+		 * @return $this
+		 */
+		public function restrictExtensions ($bool = true)
+		{
+			$this->restrictExtensions = (bool) $bool;
 
 			return $this;
 		}
@@ -147,6 +244,13 @@
 				throw new UploadException(
 					'An upload error occurred for the file '.$file['name'].'.',
 					self::ERROR_UPLOAD,
+					$file
+				);
+
+			} else if ($this->isExtensionError($file) || $this->isDestinationExtensionError($name)) {
+				throw new UploadException(
+					'The file '.$file['name'].' does not have an allowed file extension.',
+					self::ERROR_EXTENSION,
 					$file
 				);
 
@@ -294,6 +398,75 @@
 					$file['type'], $this->types
 				)
 				&& $file['error'] != UPLOAD_ERR_NO_FILE;
+		}
+
+
+		/**
+		 * @param $file
+		 *
+		 * @return bool
+		 */
+		protected function isExtensionError ($file)
+		{
+			return $this->restrictExtensions
+				&& $file['error'] != UPLOAD_ERR_NO_FILE
+				&& !$this->isAllowedFileName($file['name']);
+		}
+
+
+		/**
+		 * A caller-supplied destination name must pass the allow list too, otherwise
+		 * execute($path, 'foo.php') would sidestep it.
+		 *
+		 * @param $name
+		 *
+		 * @return bool
+		 */
+		protected function isDestinationExtensionError ($name)
+		{
+			return $this->restrictExtensions
+				&& is_string($name)
+				&& !$this->isAllowedFileName($name);
+		}
+
+
+		/**
+		 * @param string $fileName
+		 *
+		 * @return bool
+		 */
+		protected function isAllowedFileName ($fileName)
+		{
+			$fileName = (string) $fileName;
+
+			if (strpos($fileName, "\0") !== false) {
+				return false;
+			}
+
+			$pos       = strrpos($fileName, '.');
+			$extension = $pos === false ? '' : substr($fileName, $pos + 1);
+
+			// Trailing dots/whitespace are stripped by some filesystems ("shell.php." => "shell.php")
+			if ($extension !== rtrim($extension, ". \t\n\r")) {
+				return false;
+			}
+
+			if ($pos !== false && $extension === '') {
+				return false;
+			}
+
+			return in_array(strtolower($extension), $this->extensions, true);
+		}
+
+
+		/**
+		 * @param string $extension
+		 *
+		 * @return string
+		 */
+		protected function normalizeExtension ($extension)
+		{
+			return strtolower(ltrim(trim((string) $extension), '.'));
 		}
 
 
